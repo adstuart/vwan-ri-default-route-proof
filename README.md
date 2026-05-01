@@ -150,13 +150,3 @@ Microsoft's Route Maps documentation includes this limitation:
 Reference: [About Route-maps for virtual hubs - Considerations and limitations](https://learn.microsoft.com/azure/virtual-wan/route-maps-about#considerations-and-limitations)
 
 For selective public-prefix breakout, a more supportable pattern is to put the specific public prefix on the branch CPE routing policy toward the IPsec tunnel, rather than trying to manufacture a more-specific public route from vWAN's default route using Route Maps.
-
-## Cost and cleanup
-
-The lab uses billable Azure resources, including Azure Firewall, Virtual WAN routing infrastructure, VPN gateways, public IPs, and a Linux VM. Delete the resource group when finished:
-
-```bash
-az group delete --name rg-vwan-route-intent-internet-outbound-test --yes
-```
-
-Raw Azure resource IDs and subscription IDs are intentionally omitted from this public write-up.
