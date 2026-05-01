@@ -150,3 +150,119 @@ Microsoft's Route Maps documentation includes this limitation:
 Reference: [About Route-maps for virtual hubs - Considerations and limitations](https://learn.microsoft.com/azure/virtual-wan/route-maps-about#considerations-and-limitations)
 
 For selective public-prefix breakout, a more supportable pattern is to put the specific public prefix on the branch CPE routing policy toward the IPsec tunnel, rather than trying to manufacture a more-specific public route from vWAN's default route using Route Maps.
+
+## Addendum: observed Route Map lab test for a public `/32`
+
+This addendum records an observed lab result only. It is **not** a recommendation to use Route Maps this way, because the Microsoft documentation quoted above says not to use Route Maps to create more-specific routes.
+
+### Test intent
+
+The follow-up test checked whether an outbound Route Map on the vWAN S2S VPN connection could transform the RI-generated default route advertisement into a narrow public route advertisement for one endpoint.
+
+The test prefix was:
+
+```text
+34.160.111.145/32
+```
+
+This was the resolved IPv4 address used for a controlled `ifconfig.me` test request.
+
+### Route Map rule used in the lab
+
+The Route Map was attached as the **outbound** Route Map on the vWAN VPN connection to the branch.
+
+Rule logic:
+
+```text
+Match:  routePrefix Equals 0.0.0.0/0
+Action: Replace routePrefix with 34.160.111.145/32
+Next:   Terminate
+```
+
+The accepted rule shape was:
+
+```text
+name: ReplaceDefaultWithPublic32
+matchCriteria:
+  - matchCondition: Equals
+    routePrefix:
+      - 0.0.0.0/0
+actions:
+  - type: Replace
+    parameters:
+      - routePrefix:
+          - 34.160.111.145/32
+nextStepIfMatched: Terminate
+```
+
+### Branch BGP result
+
+After the outbound Route Map was attached, the branch VPN gateway learned the narrow public route over BGP:
+
+```text
+34.160.111.145/32    10.250.0.12    EBgp    10.250.0.12    65515
+```
+
+The original `0.0.0.0/0` was no longer present in the branch learned routes during this Route Map test. That is consistent with the rule replacing the default route advertisement with the `/32`.
+
+### Branch client effective-route result
+
+The branch client NIC effective routes showed the `/32` as an active VPN gateway route:
+
+```text
+VirtualNetworkGateway   Active   34.160.111.145/32   VirtualNetworkGateway   135.116.243.168
+```
+
+For a clean traffic test, a temporary subnet UDR was added:
+
+```text
+0.0.0.0/0 -> None
+```
+
+That blackholed generic Internet access while leaving the more-specific `/32` route active. With both routes present, effective routes showed:
+
+```text
+User                    Active   0.0.0.0/0           None
+VirtualNetworkGateway   Active   34.160.111.145/32   VirtualNetworkGateway   135.116.243.168
+```
+
+### Branch client traffic result
+
+The client request was forced to the tested `/32` with `curl --resolve`:
+
+```bash
+curl -4 --resolve ifconfig.me:443:34.160.111.145 https://ifconfig.me/ip
+```
+
+Result:
+
+```text
+20.91.206.19
+```
+
+That matched the Azure Firewall public IP, so the specific `/32` traffic did use the vWAN/Azure Firewall path.
+
+The generic Internet test was blocked by the temporary `0.0.0.0/0 -> None` UDR:
+
+```text
+generic internet should be blocked by UDR 0/0 None:
+```
+
+No public IP was returned for the generic test, confirming the `/32` route was the path being exercised.
+
+### Post-test cleanup
+
+After the observation, the temporary UDR was removed, the outbound Route Map was detached and deleted, and the lab returned to the supported baseline behavior:
+
+```text
+outboundRouteMap: null
+0.0.0.0/0    10.250.0.12    EBgp    10.250.0.12    65515
+```
+
+### Practical recommendation
+
+Even though the lab showed the Route Map technique can work technically, the safer and more supportable design is to use branch/on-premises routing controls:
+
+- Keep RI + `Propagate default route` / `Enable internet security` for full branch forced tunneling.
+- For selective public-prefix breakout, configure the specific public prefix on the branch CPE or on-premises routing policy toward the IPsec tunnel.
+- Avoid depending on Route Maps to manufacture more-specific public routes from the RI default route, because that conflicts with the documented Route Maps limitation.
